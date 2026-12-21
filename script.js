@@ -1,3 +1,13 @@
+// =====================================================
+// ASCII STUDIO
+// Video and GIF to ASCII Animation Converter
+// =====================================================
+
+
+// =====================================================
+// 1. HTML ELEMENTS
+// =====================================================
+
 const upload = document.getElementById("upload");
 const format = document.getElementById("format");
 const download = document.getElementById("download");
@@ -9,40 +19,70 @@ const ascii = document.getElementById("ascii");
 const resolution = document.getElementById("resolution");
 const fps = document.getElementById("fps");
 
+
+// =====================================================
+// 2. GLOBAL VARIABLES
+// =====================================================
+
 const characters = "@%#*+=-:. ";
 
 const canvas = document.createElement("canvas");
+
 const ctx = canvas.getContext("2d", {
     willReadFrequently: true
 });
 
 const exportCanvas = document.createElement("canvas");
+
 const exportCtx = exportCanvas.getContext("2d");
 
 let media = null;
 let mediaType = "";
+
 let animationId = null;
 let lastFrame = 0;
+
 let currentObjectURL = null;
+
 let mediaDuration = 0;
+
 let ffmpegInstance = null;
 
+let isDownloading = false;
 
-// ==========================================
-// STATUS MESSAGE
-// ==========================================
+
+// =====================================================
+// 3. STATUS MESSAGE
+// =====================================================
 
 const status = document.createElement("p");
 
-status.style.cssText =
-    "margin:12px auto;color:#aaa;font:12px monospace;";
+status.style.cssText = `
+    margin: 12px auto;
+    color: #aaa;
+    font: 12px monospace;
+    text-align: center;
+`;
 
 format.insertAdjacentElement("afterend", status);
 
 
-// ==========================================
-// UPLOAD MEDIA
-// ==========================================
+// =====================================================
+// 4. HELPER: WAIT
+// =====================================================
+
+function wait(milliseconds) {
+
+    return new Promise(resolve => {
+        setTimeout(resolve, milliseconds);
+    });
+
+}
+
+
+// =====================================================
+// 5. UPLOAD VIDEO OR GIF
+// =====================================================
 
 upload.addEventListener("change", async function(event) {
 
@@ -50,81 +90,163 @@ upload.addEventListener("change", async function(event) {
 
     if (!file) return;
 
-    cancelAnimationFrame(animationId);
+    try {
 
-    if (currentObjectURL) {
-        URL.revokeObjectURL(currentObjectURL);
-    }
+        // Stop the previous animation.
+        cancelAnimationFrame(animationId);
 
-    currentObjectURL = URL.createObjectURL(file);
+        // Remove previous object URL.
+        if (currentObjectURL) {
+            URL.revokeObjectURL(currentObjectURL);
+        }
 
-    media = null;
-    mediaDuration = 0;
+        currentObjectURL = URL.createObjectURL(file);
 
-    if (file.type.startsWith("video/")) {
+        media = null;
+        mediaDuration = 0;
 
-        media = video;
-        mediaType = "video";
+        status.textContent = "Loading media...";
 
-        video.src = currentObjectURL;
 
-        await new Promise((resolve, reject) => {
-            video.onloadedmetadata = resolve;
-            video.onerror = reject;
-        });
+        // ---------------------------------------------
+        // VIDEO UPLOAD
+        // ---------------------------------------------
 
-        mediaDuration = video.duration;
+        if (file.type.startsWith("video/")) {
 
-        video.currentTime = 0;
+            media = video;
+            mediaType = "video";
 
-        await video.play();
+            video.src = currentObjectURL;
 
-        startAnimation();
+            await new Promise((resolve, reject) => {
 
-    } else if (
-        file.type === "image/gif" ||
-        file.name.toLowerCase().endsWith(".gif")
-    ) {
+                video.onloadedmetadata = resolve;
 
-        media = gif;
-        mediaType = "gif";
+                video.onerror = () => {
+                    reject(new Error("Unable to load video."));
+                };
 
-        gif.onload = function() {
+            });
 
-            // Parse GIF duration from its frames.
-            mediaDuration = getGIFDuration(file);
+            if (!Number.isFinite(video.duration)) {
+                throw new Error("Invalid video duration.");
+            }
+
+            mediaDuration = video.duration;
+
+            video.currentTime = 0;
+
+            await video.play();
 
             startAnimation();
-            updateFormatOptions();
 
-        };
+        }
 
-        gif.src = currentObjectURL;
 
-    } else {
+        // ---------------------------------------------
+        // GIF UPLOAD
+        // ---------------------------------------------
 
-        alert("Please upload a video or GIF.");
+        else if (
+            file.type === "image/gif" ||
+            file.name.toLowerCase().endsWith(".gif")
+        ) {
 
-        return;
+            media = gif;
+            mediaType = "gif";
+
+            // Load the GIF image.
+            await new Promise((resolve, reject) => {
+
+                gif.onload = resolve;
+
+                gif.onerror = () => {
+                    reject(new Error("Unable to load GIF."));
+                };
+
+                gif.src = currentObjectURL;
+
+            });
+
+            // Read the actual GIF duration.
+            mediaDuration = await getGIFDuration(file);
+
+            startAnimation();
+
+        }
+
+
+        // ---------------------------------------------
+        // INVALID FILE
+        // ---------------------------------------------
+
+        else {
+
+            throw new Error(
+                "Please upload a video or GIF file."
+            );
+
+        }
+
+
+        // Update available formats.
+        updateFormatOptions();
+
+        status.textContent = "Media loaded successfully!";
 
     }
 
-    updateFormatOptions();
+    catch (error) {
+
+        console.error(error);
+
+        status.textContent = error.message;
+
+        alert(error.message);
+
+    }
 
 });
 
 
-// ==========================================
-// GIF DURATION DETECTION
-// ==========================================
+// =====================================================
+// 6. GIF DURATION DETECTION
+// =====================================================
 
 async function getGIFDuration(file) {
 
-    // This function is replaced by the asynchronous
-    // duration reader below when the GIF is uploaded.
+    // Import GIF parser.
+    const {
+        parseGIF,
+        decompressFrames
+    } = await import(
+        "https://cdn.jsdelivr.net/npm/gifuct-js@2.1.2/+esm"
+    );
 
-    return 60;
+    // Read GIF file.
+    const buffer = await file.arrayBuffer();
+
+    // Parse GIF structure.
+    const parsedGIF = parseGIF(buffer);
+
+    // Extract frames and timing.
+    const frames = decompressFrames(parsedGIF, false);
+
+    // GIF frame delays are in milliseconds.
+    const totalDuration = frames.reduce(
+        (total, frame) => total + (frame.delay || 100),
+        0
+    );
+
+    return totalDuration / 1000;
+
 }
+
+
+// =====================================================
+// 7. UPDATE DOWNLOAD FORMATS
+// =====================================================
 
 function updateFormatOptions() {
 
@@ -134,6 +256,8 @@ function updateFormatOptions() {
 
     if (!gifOption) return;
 
+
+    // GIF unavailable above 60 seconds.
     if (mediaDuration > 60) {
 
         gifOption.disabled = true;
@@ -148,9 +272,12 @@ function updateFormatOptions() {
         status.textContent =
             "GIF download is unavailable for files longer than 1 minute.";
 
-    } else {
+    }
+
+    else {
 
         gifOption.disabled = false;
+
         gifOption.textContent = "GIF";
 
         status.textContent =
@@ -161,9 +288,9 @@ function updateFormatOptions() {
 }
 
 
-// ==========================================
-// ASCII ANIMATION
-// ==========================================
+// =====================================================
+// 8. START ASCII ANIMATION
+// =====================================================
 
 function startAnimation() {
 
@@ -176,20 +303,26 @@ function startAnimation() {
 }
 
 
+// =====================================================
+// 9. ASCII ANIMATION ENGINE
+// =====================================================
+
 function animate(timestamp = 0) {
 
     animationId = requestAnimationFrame(animate);
 
     const interval = 1000 / Number(fps.value);
 
-    if (timestamp - lastFrame < interval) return;
+    if (timestamp - lastFrame < interval) {
+        return;
+    }
 
     lastFrame = timestamp;
 
     if (!media) return;
 
-    const width = Number(resolution.value);
 
+    // Get source dimensions.
     const sourceWidth = mediaType === "gif"
         ? media.naturalWidth
         : media.videoWidth;
@@ -200,6 +333,10 @@ function animate(timestamp = 0) {
 
     if (!sourceWidth || !sourceHeight) return;
 
+
+    // Calculate ASCII dimensions.
+    const width = Number(resolution.value);
+
     const aspectRatio = sourceWidth / sourceHeight;
 
     const height = Math.max(
@@ -207,19 +344,35 @@ function animate(timestamp = 0) {
         Math.floor(width / aspectRatio * 0.55)
     );
 
+
     canvas.width = width;
     canvas.height = height;
 
-    ctx.drawImage(media, 0, 0, width, height);
+
+    // Draw source media.
+    ctx.drawImage(
+        media,
+        0,
+        0,
+        width,
+        height
+    );
+
 
     const imageData = ctx.getImageData(
-        0, 0, width, height
+        0,
+        0,
+        width,
+        height
     );
 
     const pixels = imageData.data;
 
+
+    // Prepare export canvas.
     exportCanvas.width = width * 8;
     exportCanvas.height = height * 10;
+
 
     exportCtx.fillStyle = "black";
 
@@ -230,11 +383,16 @@ function animate(timestamp = 0) {
         exportCanvas.height
     );
 
+
     exportCtx.font = "bold 8px monospace";
+
     exportCtx.textBaseline = "top";
+
 
     let result = "";
 
+
+    // Convert every pixel into ASCII.
     for (let y = 0; y < height; y++) {
 
         for (let x = 0; x < width; x++) {
@@ -242,13 +400,19 @@ function animate(timestamp = 0) {
             const index = (y * width + x) * 4;
 
             const red = pixels[index];
+
             const green = pixels[index + 1];
+
             const blue = pixels[index + 2];
 
-            const brightness =
-                (red * 0.299 +
+
+            // Calculate brightness.
+            const brightness = (
+                red * 0.299 +
                 green * 0.587 +
-                blue * 0.114) / 255;
+                blue * 0.114
+            ) / 255;
+
 
             const charIndex = Math.floor(
                 brightness * (characters.length - 1)
@@ -256,8 +420,15 @@ function animate(timestamp = 0) {
 
             const character = characters[charIndex];
 
-            result += `<span style="color:rgb(${red},${green},${blue})">${character === " " ? "&nbsp;" : character}</span>`;
 
+            // Build HTML preview.
+            result +=
+                `<span style="color:rgb(${red},${green},${blue})">` +
+                `${character === " " ? "&nbsp;" : character}` +
+                `</span>`;
+
+
+            // Draw ASCII into export canvas.
             if (character !== " ") {
 
                 exportCtx.fillStyle =
@@ -277,37 +448,157 @@ function animate(timestamp = 0) {
 
     }
 
+
+    // Update browser preview.
     ascii.innerHTML = result;
 
 }
 
 
-// ==========================================
-// WEBM RECORDING
-// ==========================================
+// =====================================================
+// 10. RESET VIDEO TO BEGINNING
+// =====================================================
+
+async function resetVideo() {
+
+    video.pause();
+
+    if (video.currentTime > 0) {
+
+        await new Promise((resolve, reject) => {
+
+            const timeout = setTimeout(() => {
+
+                cleanup();
+
+                reject(
+                    new Error("Video seeking timed out.")
+                );
+
+            }, 10000);
+
+
+            function cleanup() {
+
+                video.removeEventListener(
+                    "seeked",
+                    onSeeked
+                );
+
+                video.removeEventListener(
+                    "error",
+                    onError
+                );
+
+                clearTimeout(timeout);
+
+            }
+
+
+            function onSeeked() {
+
+                cleanup();
+
+                resolve();
+
+            }
+
+
+            function onError() {
+
+                cleanup();
+
+                reject(
+                    new Error("Unable to seek video.")
+                );
+
+            }
+
+
+            video.addEventListener(
+                "seeked",
+                onSeeked,
+                { once: true }
+            );
+
+            video.addEventListener(
+                "error",
+                onError,
+                { once: true }
+            );
+
+            video.currentTime = 0;
+
+        });
+
+    }
+
+}
+
+
+// =====================================================
+// 11. WEBM RECORDING
+// =====================================================
 
 async function exportWebM() {
 
+    if (!media || !mediaDuration || mediaDuration <= 0) {
+
+        throw new Error("Invalid media duration.");
+
+    }
+
+
+    // Make sure the export canvas is ready.
+    if (!exportCanvas.width || !exportCanvas.height) {
+
+        await wait(200);
+
+    }
+
+
+    // Stop video and reset it.
+    if (mediaType === "video") {
+
+        await resetVideo();
+
+    }
+
+
+    // Capture ASCII canvas.
     const stream = exportCanvas.captureStream(
         Number(fps.value)
     );
 
+
+    // Find supported video codec.
     const mimeType = [
         "video/webm;codecs=vp9",
         "video/webm;codecs=vp8",
         "video/webm"
     ].find(type => MediaRecorder.isTypeSupported(type));
 
+
     if (!mimeType) {
-        throw new Error("WebM recording is not supported.");
+
+        stream.getTracks().forEach(track => track.stop());
+
+        throw new Error(
+            "WebM recording is not supported by this browser."
+        );
+
     }
+
 
     const recorder = new MediaRecorder(stream, {
         mimeType
     });
 
+
     const chunks = [];
 
+
+    // Wait until recording finishes.
     const finished = new Promise((resolve, reject) => {
 
         recorder.ondataavailable = event => {
@@ -318,85 +609,189 @@ async function exportWebM() {
 
         };
 
-        recorder.onerror = reject;
+
+        recorder.onerror = event => {
+
+            reject(
+                event.error ||
+                new Error("Recording failed.")
+            );
+
+        };
+
 
         recorder.onstop = () => {
 
-            resolve(new Blob(chunks, {
-                type: "video/webm"
-            }));
+            resolve(
+                new Blob(chunks, {
+                    type: "video/webm"
+                })
+            );
 
         };
 
     });
 
-    if (mediaType === "video") {
 
-        video.pause();
-        video.currentTime = 0;
+    try {
 
-        await new Promise(resolve => {
-            video.onseeked = resolve;
+        // Start recording BEFORE video playback.
+        recorder.start(250);
+
+
+        // Start video playback.
+        if (mediaType === "video") {
+
+            await video.play();
+
+        }
+
+
+        status.textContent =
+            "Recording ASCII animation...";
+
+
+        // Wait for the complete media duration.
+        const startTime = performance.now();
+
+        while (
+            performance.now() - startTime <
+            mediaDuration * 1000
+        ) {
+
+            const elapsed =
+                (performance.now() - startTime) / 1000;
+
+            status.textContent =
+                `Recording: ${Math.min(
+                    100,
+                    Math.floor(elapsed / mediaDuration * 100)
+                )}%`;
+
+            await wait(100);
+
+        }
+
+
+        // Stop recorder.
+        if (recorder.state === "recording") {
+
+            recorder.stop();
+
+        }
+
+
+        // Retrieve completed recording.
+        const blob = await finished;
+
+        if (!blob.size) {
+
+            throw new Error(
+                "The recorded video is empty."
+            );
+
+        }
+
+        return blob;
+
+    }
+
+    finally {
+
+        // Always stop recording if something fails.
+        if (recorder.state === "recording") {
+
+            recorder.stop();
+
+        }
+
+        // Release recording stream.
+        stream.getTracks().forEach(track => {
+            track.stop();
         });
 
-        await video.play();
+
+        // Restore video preview.
+        if (mediaType === "video") {
+
+            video.pause();
+
+            video.currentTime = 0;
+
+            video.play().catch(console.error);
+
+        }
 
     }
-
-    recorder.start();
-
-    await new Promise(resolve => {
-
-        setTimeout(resolve, mediaDuration * 1000);
-
-    });
-
-    if (recorder.state === "recording") {
-        recorder.stop();
-    }
-
-    const blob = await finished;
-
-    stream.getTracks().forEach(track => track.stop());
-
-    if (mediaType === "video") {
-        video.pause();
-        video.currentTime = 0;
-        video.play();
-    }
-
-    return blob;
 
 }
 
 
-// ==========================================
-// FFMPEG LOADER
-// ==========================================
+// =====================================================
+// 12. LOAD FFMPEG
+// =====================================================
 
 async function loadFFmpeg() {
 
-    if (ffmpegInstance) return ffmpegInstance;
+    if (ffmpegInstance) {
+        return ffmpegInstance;
+    }
 
-    const script = document.createElement("script");
 
-    script.src =
-        "https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js";
+    status.textContent = "Loading FFmpeg...";
 
-    document.head.appendChild(script);
 
-    await new Promise((resolve, reject) => {
+    // Load FFmpeg library.
+    if (!window.FFmpeg) {
 
-        script.onload = resolve;
-        script.onerror = reject;
+        const script = document.createElement("script");
 
-    });
+        script.src =
+            "https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js";
 
+        document.head.appendChild(script);
+
+
+        await new Promise((resolve, reject) => {
+
+            script.onload = resolve;
+
+            script.onerror = () => {
+
+                reject(
+                    new Error("Unable to load FFmpeg.")
+                );
+
+            };
+
+        });
+
+    }
+
+
+    // Create FFmpeg instance.
     const ffmpeg = FFmpeg.createFFmpeg({
+
         log: false,
+
         corePath:
             "https://unpkg.com/@ffmpeg/core-st@0.11.1/dist/ffmpeg-core.js"
+
     });
+
+
+    // Track conversion progress.
+    ffmpeg.setProgress(({ ratio }) => {
+
+        if (Number.isFinite(ratio)) {
+
+            status.textContent =
+                `MP4 Conversion: ${Math.floor(ratio * 100)}%`;
+
+        }
+
+    });
+
 
     await ffmpeg.load();
 
@@ -407,56 +802,110 @@ async function loadFFmpeg() {
 }
 
 
-// ==========================================
-// MP4 CONVERSION
-// ==========================================
+// =====================================================
+// 13. MP4 CONVERSION
+// =====================================================
 
 async function exportMP4() {
 
-    status.textContent = "Recording ASCII animation...";
+    // First record the ASCII animation.
+    status.textContent =
+        "Recording ASCII animation...";
+
 
     const webmBlob = await exportWebM();
 
-    status.textContent = "Converting WebM to MP4...";
+
+    // Load FFmpeg.
+    status.textContent =
+        "Loading MP4 converter...";
+
 
     const ffmpeg = await loadFFmpeg();
 
+
+    // Convert WebM Blob into bytes.
+    const inputData = new Uint8Array(
+        await webmBlob.arrayBuffer()
+    );
+
+
+    // Write input file.
     ffmpeg.FS(
         "writeFile",
         "input.webm",
-        new Uint8Array(await webmBlob.arrayBuffer())
+        inputData
     );
 
+
+    status.textContent =
+        "Converting WebM to MP4...";
+
+
+    // Perform MP4 conversion.
     await ffmpeg.run(
-        "-i", "input.webm",
+
+        "-i",
+        "input.webm",
+
         "-an",
-        "-c:v", "libx264",
-        "-preset", "ultrafast",
-        "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart",
+
+        "-c:v",
+        "libx264",
+
+        "-preset",
+        "ultrafast",
+
+        "-pix_fmt",
+        "yuv420p",
+
+        "-movflags",
+        "+faststart",
+
+        "output.mp4"
+
+    );
+
+
+    // Read converted MP4.
+    const data = ffmpeg.FS(
+        "readFile",
         "output.mp4"
     );
 
-    const data = ffmpeg.FS("readFile", "output.mp4");
 
+    // Remove temporary files.
     try {
-        ffmpeg.FS("unlink", "input.webm");
-        ffmpeg.FS("unlink", "output.mp4");
-    } catch (_) {}
 
-    return new Blob([data], {
-        type: "video/mp4"
-    });
+        ffmpeg.FS("unlink", "input.webm");
+
+        ffmpeg.FS("unlink", "output.mp4");
+
+    }
+
+    catch (error) {
+
+        console.warn("Temporary file cleanup:", error);
+
+    }
+
+
+    // Return MP4 Blob.
+    return new Blob(
+        [data],
+        { type: "video/mp4" }
+    );
 
 }
 
 
-// ==========================================
-// GIF EXPORT
-// ==========================================
+// =====================================================
+// 14. GIF EXPORT
+// =====================================================
 
 async function exportGIF() {
 
+    // Restrict GIF downloads above 60 seconds.
     if (mediaDuration > 60) {
 
         throw new Error(
@@ -465,12 +914,20 @@ async function exportGIF() {
 
     }
 
-    status.textContent = "Loading GIF encoder...";
 
-    const { GIFEncoder, quantize, applyPalette } =
-        await import(
-            "https://cdn.jsdelivr.net/npm/gifenc@1.0.3/+esm"
-        );
+    status.textContent =
+        "Loading GIF encoder...";
+
+
+    // Import GIF encoder.
+    const {
+        GIFEncoder,
+        quantize,
+        applyPalette
+    } = await import(
+        "https://cdn.jsdelivr.net/npm/gifenc@1.0.3/+esm"
+    );
+
 
     const encoder = GIFEncoder();
 
@@ -478,22 +935,46 @@ async function exportGIF() {
 
     const delay = Math.round(1000 / frameRate);
 
+
     const totalFrames = Math.ceil(
         mediaDuration * frameRate
     );
 
+
+    // Prepare frame canvas.
     const frameCanvas = document.createElement("canvas");
 
     frameCanvas.width = exportCanvas.width;
+
     frameCanvas.height = exportCanvas.height;
 
     const frameCtx = frameCanvas.getContext("2d");
 
+
+    // Reset video if necessary.
+    if (mediaType === "video") {
+
+        await resetVideo();
+
+        await video.play();
+
+    }
+
+
+    // Capture individual ASCII frames.
     for (let frame = 0; frame < totalFrames; frame++) {
 
-        await new Promise(resolve => setTimeout(resolve, delay));
+        // Wait for next frame.
+        await wait(delay);
 
-        frameCtx.drawImage(exportCanvas, 0, 0);
+
+        // Copy current ASCII frame.
+        frameCtx.drawImage(
+            exportCanvas,
+            0,
+            0
+        );
+
 
         const imageData = frameCtx.getImageData(
             0,
@@ -502,85 +983,153 @@ async function exportGIF() {
             frameCanvas.height
         );
 
+
+        // Generate color palette.
         const palette = quantize(
             imageData.data,
             256
         );
 
+
+        // Convert pixels to indexed colors.
         const indexed = applyPalette(
             imageData.data,
             palette
         );
 
+
+        // Write GIF frame.
         encoder.writeFrame(
+
             indexed,
+
             frameCanvas.width,
+
             frameCanvas.height,
+
             {
                 palette,
+
                 delay,
+
                 repeat: 0
+
             }
+
         );
 
+
+        // Update progress.
         status.textContent =
             `Creating GIF: ${frame + 1}/${totalFrames}`;
 
     }
 
+
+    // Finish GIF.
     encoder.finish();
 
+
+    // Restore video preview.
+    if (mediaType === "video") {
+
+        video.pause();
+
+        video.currentTime = 0;
+
+        video.play().catch(console.error);
+
+    }
+
+
     return new Blob(
+
         [encoder.bytes()],
+
         { type: "image/gif" }
+
     );
 
 }
 
 
-// ==========================================
-// DOWNLOAD HELPER
-// ==========================================
+// =====================================================
+// 15. DOWNLOAD HELPER
+// =====================================================
 
 function downloadFile(blob, filename) {
 
+    if (!blob || !blob.size) {
+
+        throw new Error(
+            "The generated file is empty."
+        );
+
+    }
+
+
+    // Create temporary download URL.
     const url = URL.createObjectURL(blob);
 
+
+    // Create download link.
     const link = document.createElement("a");
 
     link.href = url;
+
     link.download = filename;
+
 
     document.body.appendChild(link);
 
+
+    // Trigger download.
     link.click();
+
 
     link.remove();
 
+
+    // Release memory later.
     setTimeout(() => {
+
         URL.revokeObjectURL(url);
-    }, 5000);
+
+    }, 60000);
 
 }
 
 
-// ==========================================
-// DOWNLOAD BUTTON
-// ==========================================
+// =====================================================
+// 16. DOWNLOAD BUTTON
+// =====================================================
 
 download.addEventListener("click", async function() {
 
+    // Prevent multiple simultaneous downloads.
+    if (isDownloading) return;
+
+
+    // Check uploaded media.
     if (!media) {
 
-        alert("Please upload a video or GIF first.");
+        alert(
+            "Please upload a video or GIF first."
+        );
 
         return;
 
     }
 
+
     const selectedFormat = format.value;
 
-    if (selectedFormat === "gif" && mediaDuration > 60) {
+
+    // Check GIF duration.
+    if (
+        selectedFormat === "gif" &&
+        mediaDuration > 60
+    ) {
 
         alert(
             "GIF download is unavailable for files longer than 1 minute."
@@ -590,30 +1139,55 @@ download.addEventListener("click", async function() {
 
     }
 
+
+    isDownloading = true;
+
     download.disabled = true;
 
     download.textContent = "Preparing Download...";
 
+
     try {
 
         let blob;
+
         let filename;
+
+
+        // ---------------------------------------------
+        // WEBM DOWNLOAD
+        // ---------------------------------------------
 
         if (selectedFormat === "webm") {
 
-            status.textContent = "Creating WebM...";
+            status.textContent =
+                "Creating WebM video...";
 
             blob = await exportWebM();
 
             filename = "ASCII-Studio.webm";
 
-        } else if (selectedFormat === "mp4") {
+        }
+
+
+        // ---------------------------------------------
+        // MP4 DOWNLOAD
+        // ---------------------------------------------
+
+        else if (selectedFormat === "mp4") {
 
             blob = await exportMP4();
 
             filename = "ASCII-Studio.mp4";
 
-        } else if (selectedFormat === "gif") {
+        }
+
+
+        // ---------------------------------------------
+        // GIF DOWNLOAD
+        // ---------------------------------------------
+
+        else if (selectedFormat === "gif") {
 
             blob = await exportGIF();
 
@@ -621,31 +1195,69 @@ download.addEventListener("click", async function() {
 
         }
 
+
+        else {
+
+            throw new Error(
+                "Unsupported download format."
+            );
+
+        }
+
+
+        // Trigger browser download.
+        status.textContent =
+            "Starting download...";
+
+
         downloadFile(blob, filename);
 
-        status.textContent = "Download completed successfully!";
 
-    } catch (error) {
+        status.textContent =
+            "Download completed successfully!";
 
-        console.error(error);
+    }
 
-        status.textContent = "Download failed: " + error.message;
 
-        alert("Download failed: " + error.message);
+    catch (error) {
 
-    } finally {
+        console.error(
+            "Download error:",
+            error
+        );
+
+
+        status.textContent =
+            "Download failed: " + error.message;
+
+
+        alert(
+            "Download failed: " + error.message
+        );
+
+    }
+
+
+    finally {
+
+        // Restore download button.
+        isDownloading = false;
 
         download.disabled = false;
 
-        download.textContent = "Download ASCII Video";
+        download.textContent =
+            "Download ASCII Video";
 
     }
 
 });
 
 
-// ==========================================
-// INITIALIZATION
-// ==========================================
+// =====================================================
+// 17. INITIALIZATION
+// =====================================================
 
 updateFormatOptions();
+
+status.textContent =
+    "Upload a video or GIF to get started.";

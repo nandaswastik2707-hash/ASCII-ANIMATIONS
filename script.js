@@ -731,6 +731,10 @@ async function exportWebM() {
 // 12. LOAD FFMPEG
 // =====================================================
 
+// =====================================================
+// 12. LOAD FFMPEG
+// =====================================================
+
 async function loadFFmpeg() {
 
     if (ffmpegInstance) {
@@ -774,8 +778,13 @@ async function loadFFmpeg() {
 
         log: false,
 
+        // Load the single-threaded FFmpeg core.
         corePath:
-            "https://unpkg.com/@ffmpeg/core-st@0.11.1/dist/ffmpeg-core.js"
+            "https://unpkg.com/@ffmpeg/core-st@0.11.1/dist/ffmpeg-core.js",
+
+        // IMPORTANT:
+        // core-st uses "main" instead of "proxy_main".
+        mainName: "main"
 
     });
 
@@ -793,7 +802,9 @@ async function loadFFmpeg() {
     });
 
 
+    // Initialize FFmpeg.
     await ffmpeg.load();
+
 
     ffmpegInstance = ffmpeg;
 

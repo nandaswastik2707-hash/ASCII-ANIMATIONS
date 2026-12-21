@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>ASCII Studio</title>
+
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+    <h1>ASCII STUDIO</h1>
+    <p>Transform your videos into ASCII animations.</p>
+
+    <div class="container">
+
+        <input type="file" id="upload" accept="video/*,image/gif">
+
+        <div class="controls">
+
+            <label>
+                Resolution:
+                <input type="range" id="resolution" min="40" max="180" value="100">
+            </label>
+
+            <label>
+                FPS:
+                <input type="range" id="fps" min="5" max="30" value="15">
+            </label>
+
+            <div class="download-controls">
+
+            <label for="format">Download Format:</label>
+
+            <select id="format">
+            <option value="webm">WebM</option>
+            <option value="mp4">MP4</option>
+            <option value="gif">GIF</option>
+            </select>
+
+            <button id="download">Download ASCII Video</button>
+
+        </div>
+
+        <div class="output">
+            <pre id="ascii"></pre>
+        </div>
+
+    </div>
+
+    <video id="video" muted loop playsinline></video>
+    <img id="gif" hidden>
+
+    <script src="script.js"></script>
+
+</body>
+</html>

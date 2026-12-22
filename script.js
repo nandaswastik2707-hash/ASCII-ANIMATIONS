@@ -19,12 +19,24 @@ const ascii = document.getElementById("ascii");
 const resolution = document.getElementById("resolution");
 const fps = document.getElementById("fps");
 
+const resolutionValue = document.getElementById("resolutionValue");
+const fpsValue = document.getElementById("fpsValue");
+const uploadZone = document.getElementById("uploadZone");
+const fileMeta = document.getElementById("fileMeta");
+const placeholder = document.getElementById("previewPlaceholder");
+const audioToggle = document.getElementById("audioToggle");
+const audioToggleText = document.getElementById("audioToggleText");
+const audioHint = document.getElementById("audioHint");
+
 
 // =====================================================
 // 2. GLOBAL VARIABLES
 // =====================================================
 
 const characters = "@%#*+=-:. ";
+
+// Character shade compared with its cell (1 = invisible, 0 = black).
+const INK = 0.7;
 
 const canvas = document.createElement("canvas");
 
@@ -50,21 +62,25 @@ let ffmpegInstance = null;
 
 let isDownloading = false;
 
+// GIF playback (a hidden <img> only gives the canvas its first frame).
+const gifCanvas = document.createElement("canvas");
+const gifCtx = gifCanvas.getContext("2d");
+const patchCanvas = document.createElement("canvas");
+const patchCtx = patchCanvas.getContext("2d");
+let gifFrames = [];
+let gifIndex = -1;
+let gifStart = 0;
+let gifRestore = null;
+
+// True while the GIF export draws frames itself.
+let manualRender = false;
+
 
 // =====================================================
 // 3. STATUS MESSAGE
 // =====================================================
 
-const status = document.createElement("p");
-
-status.style.cssText = `
-    margin: 12px auto;
-    color: #aaa;
-    font: 12px monospace;
-    text-align: center;
-`;
-
-format.insertAdjacentElement("afterend", status);
+const status = document.getElementById("status");
 
 
 // =====================================================
@@ -84,11 +100,39 @@ function wait(milliseconds) {
 // 5. UPLOAD VIDEO OR GIF
 // =====================================================
 
-upload.addEventListener("change", async function(event) {
+upload.addEventListener("change", function(event) {
 
-    const file = event.target.files[0];
+    loadFile(event.target.files[0]);
 
-    if (!file) return;
+    // Allows choosing the same file again.
+    upload.value = "";
+
+});
+
+
+// Drag and drop
+["dragenter", "dragover"].forEach(name => {
+    uploadZone.addEventListener(name, event => {
+        event.preventDefault();
+        uploadZone.classList.add("dragover");
+    });
+});
+
+["dragleave", "drop"].forEach(name => {
+    uploadZone.addEventListener(name, event => {
+        event.preventDefault();
+        uploadZone.classList.remove("dragover");
+    });
+});
+
+uploadZone.addEventListener("drop", event => {
+    loadFile(event.dataTransfer.files[0]);
+});
+
+
+async function loadFile(file) {
+
+    if (!file || isDownloading) return;
 
     try {
 
@@ -104,6 +148,13 @@ upload.addEventListener("change", async function(event) {
 
         media = null;
         mediaDuration = 0;
+
+        video.pause();
+        video.muted = true;
+        setAudioButton(false);
+        ascii.innerHTML = "";
+        placeholder.hidden = false;
+        fileMeta.textContent = "No file selected";
 
         status.textContent = "Loading media...";
 
@@ -153,24 +204,12 @@ upload.addEventListener("change", async function(event) {
             file.name.toLowerCase().endsWith(".gif")
         ) {
 
-            media = gif;
             mediaType = "gif";
 
-            // Load the GIF image.
-            await new Promise((resolve, reject) => {
+            // Read every frame and the real duration.
+            mediaDuration = await loadGIF(file);
 
-                gif.onload = resolve;
-
-                gif.onerror = () => {
-                    reject(new Error("Unable to load GIF."));
-                };
-
-                gif.src = currentObjectURL;
-
-            });
-
-            // Read the actual GIF duration.
-            mediaDuration = await getGIFDuration(file);
+            media = gifCanvas;
 
             startAnimation();
 
@@ -190,10 +229,21 @@ upload.addEventListener("change", async function(event) {
         }
 
 
-        // Update available formats.
-        updateFormatOptions();
+        placeholder.hidden = true;
+
+        fileMeta.textContent =
+            `${file.name} · ${(file.size / 1048576).toFixed(1)} MB`;
+
+        const isVideo = mediaType === "video";
+        audioToggle.disabled = !isVideo;
+        audioHint.textContent = isVideo
+            ? "Click to hear it and include it in exports"
+            : "Available for video sources";
 
         status.textContent = "Media loaded successfully!";
+
+        // Update available formats.
+        updateFormatOptions();
 
     }
 
@@ -207,14 +257,14 @@ upload.addEventListener("change", async function(event) {
 
     }
 
-});
+}
 
 
 // =====================================================
-// 6. GIF DURATION DETECTION
+// 6. GIF FRAMES
 // =====================================================
 
-async function getGIFDuration(file) {
+async function loadGIF(file) {
 
     // Import GIF parser.
     const {
@@ -224,22 +274,85 @@ async function getGIFDuration(file) {
         "https://cdn.jsdelivr.net/npm/gifuct-js@2.1.2/+esm"
     );
 
-    // Read GIF file.
-    const buffer = await file.arrayBuffer();
+    const parsedGIF = parseGIF(await file.arrayBuffer());
 
-    // Parse GIF structure.
-    const parsedGIF = parseGIF(buffer);
+    gifFrames = decompressFrames(parsedGIF, true);
 
-    // Extract frames and timing.
-    const frames = decompressFrames(parsedGIF, false);
+    if (!gifFrames.length) {
+        throw new Error("Unable to load GIF.");
+    }
 
-    // GIF frame delays are in milliseconds.
-    const totalDuration = frames.reduce(
+    gifCanvas.width = parsedGIF.lsd.width;
+    gifCanvas.height = parsedGIF.lsd.height;
+
+    gifIndex = -1;
+    gifStart = performance.now();
+    showGIFFrame(0);
+
+    const totalDuration = gifFrames.reduce(
         (total, frame) => total + (frame.delay || 100),
         0
     );
 
     return totalDuration / 1000;
+
+}
+
+
+// Draw the GIF as it looks at the given time.
+function showGIFFrame(seconds) {
+
+    let remaining = (seconds % (mediaDuration || Infinity)) * 1000;
+    let target = 0;
+
+    while (
+        target < gifFrames.length - 1 &&
+        remaining >= (gifFrames[target].delay || 100)
+    ) {
+        remaining -= gifFrames[target].delay || 100;
+        target++;
+    }
+
+    // Looped back to the start.
+    if (target < gifIndex) {
+        gifIndex = -1;
+    }
+
+    if (gifIndex === -1) {
+        gifCtx.clearRect(0, 0, gifCanvas.width, gifCanvas.height);
+    }
+
+    while (gifIndex < target) {
+
+        const previous = gifFrames[gifIndex];
+
+        // Apply the previous frame's disposal rule.
+        if (previous && previous.disposalType === 2) {
+            const d = previous.dims;
+            gifCtx.clearRect(d.left, d.top, d.width, d.height);
+        }
+        else if (previous && previous.disposalType === 3) {
+            gifCtx.putImageData(gifRestore, 0, 0);
+        }
+
+        const frame = gifFrames[++gifIndex];
+        const { left, top, width, height } = frame.dims;
+
+        if (frame.disposalType === 3) {
+            gifRestore = gifCtx.getImageData(
+                0, 0, gifCanvas.width, gifCanvas.height
+            );
+        }
+
+        patchCanvas.width = width;
+        patchCanvas.height = height;
+        patchCtx.putImageData(
+            new ImageData(frame.patch, width, height), 0, 0
+        );
+
+        gifCtx.drawImage(patchCanvas, left, top);
+
+    }
 
 }
 
@@ -319,16 +432,28 @@ function animate(timestamp = 0) {
 
     lastFrame = timestamp;
 
-    if (!media) return;
+    if (!media || manualRender) return;
+
+    if (mediaType === "gif") {
+        showGIFFrame((performance.now() - gifStart) / 1000);
+    }
+
+    renderASCII();
+
+}
+
+
+// Convert the current picture into ASCII.
+function renderASCII() {
 
 
     // Get source dimensions.
     const sourceWidth = mediaType === "gif"
-        ? media.naturalWidth
+        ? media.width
         : media.videoWidth;
 
     const sourceHeight = mediaType === "gif"
-        ? media.naturalHeight
+        ? media.height
         : media.videoHeight;
 
     if (!sourceWidth || !sourceHeight) return;
@@ -369,24 +494,22 @@ function animate(timestamp = 0) {
     const pixels = imageData.data;
 
 
-    // Prepare export canvas.
-    exportCanvas.width = width * 8;
-    exportCanvas.height = height * 10;
+    // Prepare export canvas with the same shape as the source.
+    // H.264 (MP4) needs an even height.
+    const cellWidth = 8;
+
+    exportCanvas.width = width * cellWidth;
+    exportCanvas.height =
+        Math.max(2, Math.round(exportCanvas.width / aspectRatio / 2) * 2);
+
+    const cellHeight = exportCanvas.height / height;
 
 
-    exportCtx.fillStyle = "black";
+    exportCtx.font = "bold 12px monospace";
 
-    exportCtx.fillRect(
-        0,
-        0,
-        exportCanvas.width,
-        exportCanvas.height
-    );
+    exportCtx.textBaseline = "middle";
 
-
-    exportCtx.font = "bold 8px monospace";
-
-    exportCtx.textBaseline = "top";
+    exportCtx.textAlign = "center";
 
 
     let result = "";
@@ -421,23 +544,41 @@ function animate(timestamp = 0) {
             const character = characters[charIndex];
 
 
+            // The cell gets the exact source colour, and the
+            // character a deeper shade of it so it stays visible.
+            const color = `rgb(${red},${green},${blue})`;
+
+            const shade =
+                `rgb(${red * INK | 0},${green * INK | 0},${blue * INK | 0})`;
+
+
             // Build HTML preview.
             result +=
-                `<span style="color:rgb(${red},${green},${blue})">` +
+                `<span style="color:${shade};background:${color}">` +
                 `${character === " " ? "&nbsp;" : character}` +
                 `</span>`;
 
 
-            // Draw ASCII into export canvas.
+            // Draw the cell into the export canvas.
+            const top = Math.floor(y * cellHeight);
+
+            exportCtx.fillStyle = color;
+
+            exportCtx.fillRect(
+                x * cellWidth,
+                top,
+                cellWidth,
+                Math.ceil((y + 1) * cellHeight) - top
+            );
+
             if (character !== " ") {
 
-                exportCtx.fillStyle =
-                    `rgb(${red},${green},${blue})`;
+                exportCtx.fillStyle = shade;
 
                 exportCtx.fillText(
                     character,
-                    x * 8,
-                    y * 10
+                    (x + 0.5) * cellWidth,
+                    (y + 0.5) * cellHeight
                 );
 
             }
@@ -536,6 +677,27 @@ async function resetVideo() {
 }
 
 
+function seekVideo(time) {
+
+    return new Promise((resolve, reject) => {
+
+        const timeout = setTimeout(
+            () => reject(new Error("Video seeking timed out.")),
+            10000
+        );
+
+        video.addEventListener("seeked", () => {
+            clearTimeout(timeout);
+            resolve();
+        }, { once: true });
+
+        video.currentTime = time;
+
+    });
+
+}
+
+
 // =====================================================
 // 11. WEBM RECORDING
 // =====================================================
@@ -571,6 +733,18 @@ async function exportWebM() {
     );
 
 
+    // Add the original audio if it is switched on.
+    const capture = video.captureStream || video.mozCaptureStream;
+
+    if (mediaType === "video" && !video.muted && capture) {
+
+        capture.call(video).getAudioTracks().forEach(track => {
+            stream.addTrack(track.clone());
+        });
+
+    }
+
+
     // Find supported video codec.
     const mimeType = [
         "video/webm;codecs=vp9",
@@ -591,7 +765,8 @@ async function exportWebM() {
 
 
     const recorder = new MediaRecorder(stream, {
-        mimeType
+        mimeType,
+        videoBitsPerSecond: 8000000
     });
 
 
@@ -634,6 +809,10 @@ async function exportWebM() {
 
 
     try {
+
+        // Start the GIF from its first frame.
+        gifStart = performance.now();
+
 
         // Start recording BEFORE video playback.
         recorder.start(250);
@@ -726,10 +905,6 @@ async function exportWebM() {
 
 }
 
-
-// =====================================================
-// 12. LOAD FFMPEG
-// =====================================================
 
 // =====================================================
 // 12. LOAD FFMPEG
@@ -859,13 +1034,17 @@ async function exportMP4() {
         "-i",
         "input.webm",
 
-        "-an",
-
         "-c:v",
         "libx264",
 
+        "-crf",
+        "18",
+
         "-preset",
         "ultrafast",
+
+        "-c:a",
+        "aac",
 
         "-pix_fmt",
         "yuv420p",
@@ -942,7 +1121,8 @@ async function exportGIF() {
 
     const encoder = GIFEncoder();
 
-    const frameRate = Number(fps.value);
+    // GIF players slow down anything faster than 50 FPS.
+    const frameRate = Math.min(Number(fps.value), 50);
 
     const delay = Math.round(1000 / frameRate);
 
@@ -952,105 +1132,90 @@ async function exportGIF() {
     );
 
 
-    // Prepare frame canvas.
-    const frameCanvas = document.createElement("canvas");
+    manualRender = true;
 
-    frameCanvas.width = exportCanvas.width;
+    try {
 
-    frameCanvas.height = exportCanvas.height;
+        if (mediaType === "video") {
+            video.pause();
+        }
 
-    const frameCtx = frameCanvas.getContext("2d");
+
+        // Capture individual ASCII frames.
+        for (let frame = 0; frame < totalFrames; frame++) {
+
+            const time = frame / frameRate;
 
 
-    // Reset video if necessary.
-    if (mediaType === "video") {
+            // Jump to the exact moment of this frame.
+            if (mediaType === "video") {
+                await seekVideo(time);
+            }
+            else {
+                showGIFFrame(time);
+            }
 
-        await resetVideo();
+            renderASCII();
 
-        await video.play();
+
+            const imageData = exportCtx.getImageData(
+                0,
+                0,
+                exportCanvas.width,
+                exportCanvas.height
+            );
+
+
+            // Generate color palette.
+            const palette = quantize(
+                imageData.data,
+                256
+            );
+
+
+            // Convert pixels to indexed colors.
+            const indexed = applyPalette(
+                imageData.data,
+                palette
+            );
+
+
+            // Write GIF frame.
+            encoder.writeFrame(
+                indexed,
+                imageData.width,
+                imageData.height,
+                { palette, delay, repeat: 0 }
+            );
+
+
+            // Update progress.
+            status.textContent =
+                `Creating GIF: ${frame + 1}/${totalFrames}`;
+
+
+            // Let the page update.
+            await wait(0);
+
+        }
 
     }
 
+    finally {
 
-    // Capture individual ASCII frames.
-    for (let frame = 0; frame < totalFrames; frame++) {
+        manualRender = false;
 
-        // Wait for next frame.
-        await wait(delay);
-
-
-        // Copy current ASCII frame.
-        frameCtx.drawImage(
-            exportCanvas,
-            0,
-            0
-        );
-
-
-        const imageData = frameCtx.getImageData(
-            0,
-            0,
-            frameCanvas.width,
-            frameCanvas.height
-        );
-
-
-        // Generate color palette.
-        const palette = quantize(
-            imageData.data,
-            256
-        );
-
-
-        // Convert pixels to indexed colors.
-        const indexed = applyPalette(
-            imageData.data,
-            palette
-        );
-
-
-        // Write GIF frame.
-        encoder.writeFrame(
-
-            indexed,
-
-            frameCanvas.width,
-
-            frameCanvas.height,
-
-            {
-                palette,
-
-                delay,
-
-                repeat: 0
-
-            }
-
-        );
-
-
-        // Update progress.
-        status.textContent =
-            `Creating GIF: ${frame + 1}/${totalFrames}`;
+        // Restore video preview.
+        if (mediaType === "video") {
+            video.currentTime = 0;
+            video.play().catch(console.error);
+        }
 
     }
 
 
     // Finish GIF.
     encoder.finish();
-
-
-    // Restore video preview.
-    if (mediaType === "video") {
-
-        video.pause();
-
-        video.currentTime = 0;
-
-        video.play().catch(console.error);
-
-    }
 
 
     return new Blob(
@@ -1265,10 +1430,130 @@ download.addEventListener("click", async function() {
 
 
 // =====================================================
-// 17. INITIALIZATION
+// 17. SLIDERS AND AUDIO BUTTON
 // =====================================================
+
+function updateLabels() {
+
+    resolutionValue.textContent = resolution.value;
+
+    fpsValue.textContent = `${fps.value} FPS`;
+
+}
+
+resolution.addEventListener("input", updateLabels);
+fps.addEventListener("input", updateLabels);
+
+
+function setAudioButton(isOn) {
+
+    audioToggle.classList.toggle("is-on", isOn);
+    audioToggle.setAttribute("aria-pressed", String(isOn));
+    audioToggleText.textContent = isOn ? "SOUND ON" : "MUTED";
+
+}
+
+audioToggle.addEventListener("click", () => {
+
+    if (isDownloading) return;
+
+    video.muted = !video.muted;
+
+    setAudioButton(!video.muted);
+
+});
+
+
+// =====================================================
+// 18. INITIALIZATION
+// =====================================================
+
+updateLabels();
 
 updateFormatOptions();
 
 status.textContent =
     "Upload a video or GIF to get started.";
+
+// =====================================================
+// 19. ANIMATED LOGO HEADING
+// =====================================================
+
+function animateLogo() {
+
+    const logo = document.querySelector(".logo");
+    const name = logo.querySelector(".logo-icon + span");
+
+    // Wrap each letter. The real letter keeps its width,
+    // so nothing shifts while symbols flicker over it.
+    const letters = [];
+
+    [name, name.querySelector(".logo-light")].forEach(element => {
+
+        [...element.childNodes]
+            .filter(node => node.nodeType === Node.TEXT_NODE)
+            .forEach(node => {
+
+                const spans = [...node.textContent.trim()].map(letter => {
+
+                    const span = document.createElement("span");
+                    span.className = "logo-letter";
+                    span.textContent = letter;
+                    letters.push(span);
+                    return span;
+
+                });
+
+                node.replaceWith(...spans);
+
+            });
+
+    });
+
+
+    // Narrow symbols, so they do not overlap.
+    const symbols = "*+=-:;!|/";
+
+    let timer = null;
+
+    function scramble() {
+
+        clearInterval(timer);
+
+        let step = 0;
+
+        timer = setInterval(() => {
+
+            letters.forEach((span, i) => {
+
+                // Letters settle one by one, left to right.
+                if (step > i * 2 + 4) {
+                    delete span.dataset.symbol;
+                }
+                else {
+                    span.dataset.symbol = symbols[
+                        Math.floor(Math.random() * symbols.length)
+                    ];
+                }
+
+            });
+
+            if (++step > letters.length * 2 + 4) {
+                clearInterval(timer);
+            }
+
+        }, 60);
+
+    }
+
+
+    // Skip for people who turn motion off on their device.
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    scramble();
+    setInterval(scramble, 4000);
+    logo.addEventListener("mouseenter", scramble);
+
+}
+
+animateLogo();

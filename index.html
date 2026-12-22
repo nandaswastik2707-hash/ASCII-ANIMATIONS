@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en">
 
@@ -5,56 +6,344 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>ASCII Studio</title>
+    <title>ASCII Studio | Video to ASCII</title>
 
     <link rel="stylesheet" href="style.css">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
 </head>
 
 <body>
 
-    <h1>ASCII STUDIO</h1>
-    <p>Transform your videos into ASCII animations.</p>
+    <main class="container">
 
-    <div class="container">
+        <!-- NAVIGATION -->
 
-        <input type="file" id="upload" accept="video/*,image/gif">
+        <nav class="navbar">
 
-        <div class="controls">
+            <a href="#" class="logo">
+                <span class="logo-icon">A</span>
+                <span>aski<span class="logo-light">animates</span></span>
+            </a>
 
-            <label>
-                Resolution:
-                <input type="range" id="resolution" min="40" max="180" value="100">
+            <div class="nav-label">
+                VIDEO TO ASCII CONVERTER
+            </div>
+
+            <div class="nav-status">
+                <span class="status-dot"></span>
+                Studio Ready
+            </div>
+
+        </nav>
+
+
+        <!-- HERO SECTION -->
+
+        <header class="hero">
+
+            <div class="hero-tag">
+                YOUR CREATIVE PLAYGROUND
+            </div>
+
+            <h1>
+                Turn your videos into
+                <span>living ASCII art.</span>
+            </h1>
+
+            <p>
+                Transform ordinary videos and GIFs into something extraordinary.
+                Create, customize and export your own ASCII animations.
+            </p>
+
+        </header>
+
+
+        <!-- UPLOAD SECTION -->
+
+        <section class="upload-section">
+
+            <div class="section-heading">
+                <div>
+                    <span class="section-label">01 — SOURCE</span>
+                    <h2>Start with your media</h2>
+                </div>
+
+                <span class="section-description">
+                    MP4 · WEBM · MOV · GIF
+                </span>
+            </div>
+
+
+            <label class="upload-zone" id="uploadZone" for="upload">
+
+                <div class="upload-icon">
+                    <svg viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor" stroke-width="1.7">
+                        <path d="M12 16V4"/>
+                        <path d="m7 9 5-5 5 5"/>
+                        <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>
+                    </svg>
+                </div>
+
+                <h3>Drop your video or GIF here</h3>
+
+                <p>
+                    or <span>browse files</span> from your device
+                </p>
+
+                <input
+                    type="file"
+                    id="upload"
+                    accept="video/*,image/gif"
+                >
+
             </label>
 
-            <label>
-                FPS:
-                <input type="range" id="fps" min="5" max="30" value="15">
-            </label>
+            <div class="file-meta" id="fileMeta">
+                No file selected
+            </div>
 
-            <div class="download-controls">
+        </section>
 
-            <label for="format">Download Format:</label>
 
-            <select id="format">
-            <option value="webm">WebM</option>
-            <option value="mp4">MP4</option>
-            <option value="gif">GIF</option>
-            </select>
+        <!-- WORKSPACE -->
 
-            <button id="download">Download ASCII Video</button>
+        <section class="workspace">
 
-        </div>
+            <!-- SETTINGS PANEL -->
 
-        <div class="output">
-            <pre id="ascii"></pre>
-        </div>
+            <div class="settings-panel">
 
-    </div>
+                <div class="section-heading">
+                    <div>
+                        <span class="section-label">02 — CUSTOMIZE</span>
+                        <h2>Animation settings</h2>
+                    </div>
+                </div>
+
+
+                <!-- RESOLUTION -->
+
+                <div class="setting-card">
+
+                    <div class="setting-header">
+                        <label for="resolution">
+                            Resolution
+                        </label>
+
+                        <output id="resolutionValue">
+                            100
+                        </output>
+                    </div>
+
+                    <input
+                        type="range"
+                        id="resolution"
+                        min="40"
+                        max="180"
+                        value="100"
+                    >
+
+                    <div class="range-labels">
+                        <span>Low detail</span>
+                        <span>High detail</span>
+                    </div>
+
+                </div>
+
+
+                <!-- FPS -->
+
+                <div class="setting-card">
+
+                    <div class="setting-header">
+                        <label for="fps">
+                            Frame rate
+                        </label>
+
+                        <output id="fpsValue">
+                            15 FPS
+                        </output>
+                    </div>
+
+                    <input
+                        type="range"
+                        id="fps"
+                        min="5"
+                        max="60"
+                        value="15"
+                    >
+
+                    <div class="range-labels">
+                        <span>5 FPS</span>
+                        <span>60 FPS</span>
+                    </div>
+
+                </div>
+
+
+                <!-- AUDIO -->
+
+                <div class="setting-card audio-card">
+
+                    <div>
+                        <h3>Original audio</h3>
+
+                        <p id="audioHint">
+                            Available for video sources
+                        </p>
+                    </div>
+
+                    <button
+                        id="audioToggle"
+                        class="audio-toggle"
+                        type="button"
+                        aria-pressed="false"
+                        disabled
+                    >
+                        <span id="audioToggleText">MUTED</span>
+                    </button>
+
+                </div>
+
+
+                <!-- EXPORT FORMAT -->
+
+                <div class="format-section">
+
+                    <label for="format">
+                        Export format
+                    </label>
+
+                    <select id="format">
+
+                        <option value="webm">WebM</option>
+                        <option value="mp4">MP4</option>
+                        <option value="gif">GIF</option>
+
+                    </select>
+
+                </div>
+
+            </div>
+
+
+            <!-- PREVIEW PANEL -->
+
+            <div class="preview-panel">
+
+                <div class="preview-header">
+
+                    <div>
+                        <span class="section-label">03 — PREVIEW</span>
+                        <h2>Your ASCII creation</h2>
+                    </div>
+
+                    <span class="preview-badge">
+                        <span></span>
+                        LIVE
+                    </span>
+
+                </div>
+
+
+                <div class="output" id="output">
+
+                    <div class="preview-placeholder" id="previewPlaceholder">
+
+                        <div class="placeholder-art">
+                            <span>0101010101</span>
+                            <span>#%*+=-:.#%</span>
+                            <span>ASCII STUDIO</span>
+                            <span>:.=+*%#:.=</span>
+                            <span>1010101010</span>
+                        </div>
+
+                        <h3>Your canvas awaits</h3>
+
+                        <p>
+                            Upload a video or GIF to see the magic happen.
+                        </p>
+
+                    </div>
+
+                    <pre id="ascii"></pre>
+
+                </div>
+
+
+                <div class="preview-footer">
+
+                    <span>
+                        <span class="preview-dot"></span>
+                        ASCII RENDERER
+                    </span>
+
+                    <span id="status" role="status" aria-live="polite">
+                        Upload a video or GIF to get started.
+                    </span>
+
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <!-- DOWNLOAD SECTION -->
+
+        <section class="download-section">
+
+            <div class="download-text">
+
+                <h2>Love what you created?</h2>
+
+                <p>
+                    Export your ASCII animation and take it anywhere.
+                </p>
+
+            </div>
+
+            <button id="download" class="download-button">
+
+                Download ASCII Video
+
+                <span>↗</span>
+
+            </button>
+
+        </section>
+
+
+        <!-- FOOTER -->
+
+        <footer>
+
+            <div class="footer-logo">
+                ASCII STUDIO
+            </div>
+
+            <p>
+                A little creativity, one character at a time.
+            </p>
+
+        </footer>
+
+    </main>
+
+
+    <!-- HIDDEN MEDIA ELEMENTS -->
 
     <video id="video" muted loop playsinline></video>
-    <img id="gif" hidden>
+
+    <img id="gif" hidden alt="">
 
     <script src="script.js"></script>
 
 </body>
+
 </html>

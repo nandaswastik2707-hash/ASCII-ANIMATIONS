@@ -62,6 +62,8 @@ let ffmpegInstance = null;
 
 let isDownloading = false;
 
+let sourceFile = null;
+
 // GIF playback (a hidden <img> only gives the canvas its first frame).
 const gifCanvas = document.createElement("canvas");
 const gifCtx = gifCanvas.getContext("2d");
@@ -145,6 +147,7 @@ async function loadFile(file) {
         }
 
         currentObjectURL = URL.createObjectURL(file);
+        sourceFile = file;
 
         media = null;
         mediaDuration = 0;
@@ -426,7 +429,8 @@ function animate(timestamp = 0) {
 
     const interval = 1000 / Number(fps.value);
 
-    if (timestamp - lastFrame < interval) {
+    // The 2 ms margin stops frames being skipped by tiny timing jitter.
+    if (timestamp - lastFrame < interval - 2) {
         return;
     }
 
@@ -494,188 +498,113 @@ function renderASCII() {
     const pixels = imageData.data;
 
 
-    // Prepare export canvas with the same shape as the source.
-    // H.264 (MP4) needs an even height.
+    // Picture size, with the same shape as the source.
+    // H.264 (MP4) needs even numbers.
     const cellWidth = 8;
 
-    exportCanvas.width = width * cellWidth;
-    exportCanvas.height =
-        Math.max(2, Math.round(exportCanvas.width / aspectRatio / 2) * 2);
+    const outputWidth = width * cellWidth + (width * cellWidth) % 2;
+    const outputHeight =
+        Math.max(2, Math.round(outputWidth / aspectRatio / 2) * 2);
 
-    const cellHeight = exportCanvas.height / height;
+    // Resize only when needed (resizing is slow).
+    if (
+        exportCanvas.width !== outputWidth ||
+        exportCanvas.height !== outputHeight
+    ) {
+        exportCanvas.width = outputWidth;
+        exportCanvas.height = outputHeight;
+    }
+
+    if (exportCanvas.parentNode !== ascii) {
+        ascii.appendChild(exportCanvas);
+    }
+
+    const cellW = outputWidth / width;
+    const cellH = outputHeight / height;
 
 
-    exportCtx.font = "bold 12px monospace";
-
-    exportCtx.textBaseline = "middle";
-
-    exportCtx.textAlign = "center";
-
-
-    let result = "";
+    // 1. All the cell colours in one step.
+    exportCtx.imageSmoothingEnabled = false;
+    exportCtx.globalAlpha = 1;
+    exportCtx.drawImage(canvas, 0, 0, outputWidth, outputHeight);
 
 
-    // Convert every pixel into ASCII.
+    // 2. Characters on top. Semi-transparent black gives
+    //    a deeper shade of whatever colour is underneath.
+    const glyphs = getGlyphs(cellW, cellH);
+
+    exportCtx.globalAlpha = 1 - INK;
+
     for (let y = 0; y < height; y++) {
 
         for (let x = 0; x < width; x++) {
 
             const index = (y * width + x) * 4;
 
-            const red = pixels[index];
-
-            const green = pixels[index + 1];
-
-            const blue = pixels[index + 2];
-
-
             // Calculate brightness.
             const brightness = (
-                red * 0.299 +
-                green * 0.587 +
-                blue * 0.114
+                pixels[index] * 0.299 +
+                pixels[index + 1] * 0.587 +
+                pixels[index + 2] * 0.114
             ) / 255;
-
 
             const charIndex = Math.floor(
                 brightness * (characters.length - 1)
             );
 
-            const character = characters[charIndex];
-
-
-            // The cell gets the exact source colour, and the
-            // character a deeper shade of it so it stays visible.
-            const color = `rgb(${red},${green},${blue})`;
-
-            const shade =
-                `rgb(${red * INK | 0},${green * INK | 0},${blue * INK | 0})`;
-
-
-            // Build HTML preview.
-            result +=
-                `<span style="color:${shade};background:${color}">` +
-                `${character === " " ? "&nbsp;" : character}` +
-                `</span>`;
-
-
-            // Draw the cell into the export canvas.
-            const top = Math.floor(y * cellHeight);
-
-            exportCtx.fillStyle = color;
-
-            exportCtx.fillRect(
-                x * cellWidth,
-                top,
-                cellWidth,
-                Math.ceil((y + 1) * cellHeight) - top
-            );
-
-            if (character !== " ") {
-
-                exportCtx.fillStyle = shade;
-
-                exportCtx.fillText(
-                    character,
-                    (x + 0.5) * cellWidth,
-                    (y + 0.5) * cellHeight
+            if (characters[charIndex] !== " ") {
+                exportCtx.drawImage(
+                    glyphs[charIndex], x * cellW, y * cellH
                 );
-
             }
 
         }
 
-        result += "\n";
-
     }
 
-
-    // Update browser preview.
-    ascii.innerHTML = result;
+    exportCtx.globalAlpha = 1;
 
 }
 
 
-// =====================================================
-// 10. RESET VIDEO TO BEGINNING
-// =====================================================
+// Draw each character once and reuse it.
+let glyphCache = [];
+let glyphSize = "";
 
-async function resetVideo() {
+function getGlyphs(cellW, cellH) {
 
-    video.pause();
+    const size = `${cellW}x${cellH}`;
 
-    if (video.currentTime > 0) {
+    if (size !== glyphSize) {
 
-        await new Promise((resolve, reject) => {
+        glyphSize = size;
 
-            const timeout = setTimeout(() => {
+        glyphCache = [...characters].map(character => {
 
-                cleanup();
+            const glyph = document.createElement("canvas");
+            glyph.width = Math.ceil(cellW);
+            glyph.height = Math.ceil(cellH);
 
-                reject(
-                    new Error("Video seeking timed out.")
-                );
+            const g = glyph.getContext("2d");
+            g.font = "bold 12px monospace";
+            g.textBaseline = "middle";
+            g.textAlign = "center";
+            g.fillText(character, cellW / 2, cellH / 2);
 
-            }, 10000);
-
-
-            function cleanup() {
-
-                video.removeEventListener(
-                    "seeked",
-                    onSeeked
-                );
-
-                video.removeEventListener(
-                    "error",
-                    onError
-                );
-
-                clearTimeout(timeout);
-
-            }
-
-
-            function onSeeked() {
-
-                cleanup();
-
-                resolve();
-
-            }
-
-
-            function onError() {
-
-                cleanup();
-
-                reject(
-                    new Error("Unable to seek video.")
-                );
-
-            }
-
-
-            video.addEventListener(
-                "seeked",
-                onSeeked,
-                { once: true }
-            );
-
-            video.addEventListener(
-                "error",
-                onError,
-                { once: true }
-            );
-
-            video.currentTime = 0;
+            return glyph;
 
         });
 
     }
 
+    return glyphCache;
+
 }
 
+
+// =====================================================
+// 10. JUMP TO A MOMENT IN THE VIDEO
+// =====================================================
 
 function seekVideo(time) {
 
@@ -694,214 +623,6 @@ function seekVideo(time) {
         video.currentTime = time;
 
     });
-
-}
-
-
-// =====================================================
-// 11. WEBM RECORDING
-// =====================================================
-
-async function exportWebM() {
-
-    if (!media || !mediaDuration || mediaDuration <= 0) {
-
-        throw new Error("Invalid media duration.");
-
-    }
-
-
-    // Make sure the export canvas is ready.
-    if (!exportCanvas.width || !exportCanvas.height) {
-
-        await wait(200);
-
-    }
-
-
-    // Stop video and reset it.
-    if (mediaType === "video") {
-
-        await resetVideo();
-
-    }
-
-
-    // Capture ASCII canvas.
-    const stream = exportCanvas.captureStream(
-        Number(fps.value)
-    );
-
-
-    // Add the original audio if it is switched on.
-    const capture = video.captureStream || video.mozCaptureStream;
-
-    if (mediaType === "video" && !video.muted && capture) {
-
-        capture.call(video).getAudioTracks().forEach(track => {
-            stream.addTrack(track.clone());
-        });
-
-    }
-
-
-    // Find supported video codec.
-    const mimeType = [
-        "video/webm;codecs=vp9",
-        "video/webm;codecs=vp8",
-        "video/webm"
-    ].find(type => MediaRecorder.isTypeSupported(type));
-
-
-    if (!mimeType) {
-
-        stream.getTracks().forEach(track => track.stop());
-
-        throw new Error(
-            "WebM recording is not supported by this browser."
-        );
-
-    }
-
-
-    const recorder = new MediaRecorder(stream, {
-        mimeType,
-        videoBitsPerSecond: 8000000
-    });
-
-
-    const chunks = [];
-
-
-    // Wait until recording finishes.
-    const finished = new Promise((resolve, reject) => {
-
-        recorder.ondataavailable = event => {
-
-            if (event.data.size > 0) {
-                chunks.push(event.data);
-            }
-
-        };
-
-
-        recorder.onerror = event => {
-
-            reject(
-                event.error ||
-                new Error("Recording failed.")
-            );
-
-        };
-
-
-        recorder.onstop = () => {
-
-            resolve(
-                new Blob(chunks, {
-                    type: "video/webm"
-                })
-            );
-
-        };
-
-    });
-
-
-    try {
-
-        // Start the GIF from its first frame.
-        gifStart = performance.now();
-
-
-        // Start recording BEFORE video playback.
-        recorder.start(250);
-
-
-        // Start video playback.
-        if (mediaType === "video") {
-
-            await video.play();
-
-        }
-
-
-        status.textContent =
-            "Recording ASCII animation...";
-
-
-        // Wait for the complete media duration.
-        const startTime = performance.now();
-
-        while (
-            performance.now() - startTime <
-            mediaDuration * 1000
-        ) {
-
-            const elapsed =
-                (performance.now() - startTime) / 1000;
-
-            status.textContent =
-                `Recording: ${Math.min(
-                    100,
-                    Math.floor(elapsed / mediaDuration * 100)
-                )}%`;
-
-            await wait(100);
-
-        }
-
-
-        // Stop recorder.
-        if (recorder.state === "recording") {
-
-            recorder.stop();
-
-        }
-
-
-        // Retrieve completed recording.
-        const blob = await finished;
-
-        if (!blob.size) {
-
-            throw new Error(
-                "The recorded video is empty."
-            );
-
-        }
-
-        return blob;
-
-    }
-
-    finally {
-
-        // Always stop recording if something fails.
-        if (recorder.state === "recording") {
-
-            recorder.stop();
-
-        }
-
-        // Release recording stream.
-        stream.getTracks().forEach(track => {
-            track.stop();
-        });
-
-
-        // Restore video preview.
-        if (mediaType === "video") {
-
-            video.pause();
-
-            video.currentTime = 0;
-
-            video.play().catch(console.error);
-
-        }
-
-    }
 
 }
 
@@ -970,7 +691,7 @@ async function loadFFmpeg() {
         if (Number.isFinite(ratio)) {
 
             status.textContent =
-                `MP4 Conversion: ${Math.floor(ratio * 100)}%`;
+                `Building the video: ${Math.min(100, Math.floor(ratio * 100))}%`;
 
         }
 
@@ -989,102 +710,142 @@ async function loadFFmpeg() {
 
 
 // =====================================================
-// 13. MP4 CONVERSION
+// 13. WEBM AND MP4 EXPORT (frame by frame)
 // =====================================================
 
-async function exportMP4() {
-
-    // First record the ASCII animation.
-    status.textContent =
-        "Recording ASCII animation...";
-
-
-    const webmBlob = await exportWebM();
-
-
-    // Load FFmpeg.
-    status.textContent =
-        "Loading MP4 converter...";
-
+// Frames are made one at a time, so a slow computer only
+// takes longer. The finished video stays smooth.
+async function exportVideo(type) {
 
     const ffmpeg = await loadFFmpeg();
 
+    const frameRate = Number(fps.value);
 
-    // Convert WebM Blob into bytes.
-    const inputData = new Uint8Array(
-        await webmBlob.arrayBuffer()
+    const totalFrames = Math.max(
+        1, Math.round(mediaDuration * frameRate)
     );
 
+    const withAudio = mediaType === "video" && !video.muted;
 
-    // Write input file.
-    ffmpeg.FS(
-        "writeFile",
-        "input.webm",
-        inputData
-    );
+    const files = [];
 
+    const writeFile = (name, bytes) => {
+        ffmpeg.FS("writeFile", name, bytes);
+        files.push(name);
+    };
 
-    status.textContent =
-        "Converting WebM to MP4...";
+    manualRender = true;
 
-
-    // Perform MP4 conversion.
-    await ffmpeg.run(
-
-        "-i",
-        "input.webm",
-
-        "-c:v",
-        "libx264",
-
-        "-crf",
-        "18",
-
-        "-preset",
-        "ultrafast",
-
-        "-c:a",
-        "aac",
-
-        "-pix_fmt",
-        "yuv420p",
-
-        "-movflags",
-        "+faststart",
-
-        "output.mp4"
-
-    );
-
-
-    // Read converted MP4.
-    const data = ffmpeg.FS(
-        "readFile",
-        "output.mp4"
-    );
-
-
-    // Remove temporary files.
     try {
 
-        ffmpeg.FS("unlink", "input.webm");
+        if (mediaType === "video") {
+            video.pause();
+        }
 
-        ffmpeg.FS("unlink", "output.mp4");
+        for (let frame = 0; frame < totalFrames; frame++) {
+
+            const time = frame / frameRate;
+
+            if (mediaType === "video") {
+                await seekVideo(
+                    Math.min(time, Math.max(0, mediaDuration - 0.001))
+                );
+            }
+            else {
+                showGIFFrame(time);
+            }
+
+            renderASCII();
+
+            const picture = await new Promise(resolve => {
+                exportCanvas.toBlob(resolve, "image/jpeg", 0.92);
+            });
+
+            writeFile(
+                `f${String(frame).padStart(5, "0")}.jpg`,
+                new Uint8Array(await picture.arrayBuffer())
+            );
+
+            status.textContent =
+                `Drawing frame ${frame + 1}/${totalFrames}`;
+
+        }
+
+        const args = ["-framerate", String(frameRate), "-i", "f%05d.jpg"];
+
+        if (withAudio) {
+            writeFile(
+                "source",
+                new Uint8Array(await sourceFile.arrayBuffer())
+            );
+            args.push("-i", "source", "-map", "0:v:0", "-map", "1:a:0?");
+        }
+
+        if (type === "mp4") {
+            args.push(
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
+                "-c:a", "aac", "-movflags", "+faststart"
+            );
+        }
+        else {
+            args.push(
+                "-c:v", "libvpx", "-b:v", "8M",
+                "-deadline", "realtime", "-cpu-used", "5",
+                "-c:a", "libvorbis"
+            );
+        }
+
+        const output = `output.${type}`;
+
+        args.push(
+            "-pix_fmt", "yuv420p",
+            "-t", String(totalFrames / frameRate),
+            output
+        );
+
+        status.textContent = "Building the video...";
+
+        await ffmpeg.run(...args);
+
+        files.push(output);
+
+        return new Blob(
+            [ffmpeg.FS("readFile", output)],
+            { type: `video/${type}` }
+        );
 
     }
 
-    catch (error) {
+    finally {
 
-        console.warn("Temporary file cleanup:", error);
+        files.forEach(name => {
+            try {
+                ffmpeg.FS("unlink", name);
+            }
+            catch (error) {
+                console.warn("Temporary file cleanup:", error);
+            }
+        });
+
+        // This converter can only run once, so close it.
+        // The next download loads a fresh one.
+        try {
+            ffmpeg.exit();
+        }
+        catch (error) {
+            console.warn("Converter cleanup:", error);
+        }
+
+        ffmpegInstance = null;
+
+        manualRender = false;
+
+        if (mediaType === "video") {
+            video.currentTime = 0;
+            video.play().catch(console.error);
+        }
 
     }
-
-
-    // Return MP4 Blob.
-    return new Blob(
-        [data],
-        { type: "video/mp4" }
-    );
 
 }
 
@@ -1276,6 +1037,17 @@ function downloadFile(blob, filename) {
 }
 
 
+// Settings must not change while frames are being made.
+function setControlsLocked(locked) {
+
+    resolution.disabled = locked;
+    fps.disabled = locked;
+    format.disabled = locked;
+    upload.disabled = locked;
+
+}
+
+
 // =====================================================
 // 16. DOWNLOAD BUTTON
 // =====================================================
@@ -1319,6 +1091,7 @@ download.addEventListener("click", async function() {
     isDownloading = true;
 
     download.disabled = true;
+    setControlsLocked(true);
 
     download.textContent = "Preparing Download...";
 
@@ -1339,7 +1112,7 @@ download.addEventListener("click", async function() {
             status.textContent =
                 "Creating WebM video...";
 
-            blob = await exportWebM();
+            blob = await exportVideo("webm");
 
             filename = "ASCII-Studio.webm";
 
@@ -1352,7 +1125,7 @@ download.addEventListener("click", async function() {
 
         else if (selectedFormat === "mp4") {
 
-            blob = await exportMP4();
+            blob = await exportVideo("mp4");
 
             filename = "ASCII-Studio.mp4";
 
@@ -1420,6 +1193,7 @@ download.addEventListener("click", async function() {
         isDownloading = false;
 
         download.disabled = false;
+        setControlsLocked(false);
 
         download.textContent =
             "Download ASCII Video";

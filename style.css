@@ -1264,3 +1264,24 @@ body::before {
     vertical-align: top;
 
 }
+
+
+/* Canvas preview: scales to fit the box */
+
+#ascii {
+
+    width: 100%;
+
+}
+
+#ascii canvas {
+
+    display: block;
+
+    max-width: 100%;
+
+    max-height: calc(65vh - 46px);
+
+    margin: auto;
+
+}
